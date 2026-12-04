@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maqueta 3D: drenaje con pila de salmuera</title>
+<style>
+:root{--ink:#e8f3ef;--mut:#9fb8b1;--panel:rgba(12,24,26,.82);--line:#2e4b49;--ok:#2f9e6b;--bad:#e2452f;--amb:#ffb43a;color-scheme:dark;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#0b1618;color:var(--ink);font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.tag{position:fixed;left:0;top:0;pointer-events:none;font-size:12px;background:var(--panel);border:1px solid var(--line);padding:2px 7px;border-radius:6px;white-space:nowrap;transform:translate(-50%,-120%)}
+#top{position:fixed;left:12px;top:calc(env(safe-area-inset-top,0px) + 10px);max-width:min(420px,70vw)}
+#top h1{font-size:1.15rem;margin:0}
+#top p{margin:2px 0 0;color:var(--mut);font-size:.82rem}
+#panel{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px);width:min(640px,calc(100% - 20px));background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;backdrop-filter:blur(6px)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:.9rem}
+input[type=range]{width:100%;margin:6px 0}
+button{font:inherit;font-size:.85rem;padding:6px 11px;border-radius:8px;border:1px solid var(--line);background:#16302f;color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #5aa9ff;outline-offset:2px}
+.pill{padding:2px 10px;border-radius:99px;font-weight:700;background:var(--ok);color:#fff}
+.pill.bad{background:var(--bad)}
+details{position:fixed;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);width:min(300px,calc(100% - 24px));background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:.84rem;max-height:60vh;overflow:auto}
+summary{cursor:pointer;font-weight:700}
+.eq{font-family:Consolas,monospace;background:rgba(255,255,255,.07);padding:5px 7px;border-radius:6px;margin:6px 0}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Maqueta 3D del drenaje con pila de salmuera"></canvas>
+<div id="top"><h1>Drenaje inteligente con pila de salmuera</h1><p>Arrastra para girar. Rueda o pellizco para acercar. Sube la basura y mira qué pasa.</p></div>
+<details><summary>Química de la pila</summary>
+<p><b>Materiales:</b> 1 electrodo de Mg, 4 de Al y 5 de Cu, en agua con sal (salmuera, NaCl). Los metales dan los electrones o los reciben; la salmuera conduce los iones y cierra el circuito dentro de la pila.</p>
+<div class="eq"><b>Ánodo (−) oxidación</b><br>Mg → Mg²⁺ + 2e⁻<br>Al → Al³⁺ + 3e⁻</div>
+<div class="eq"><b>Cátodo (+) reducción</b><br>O₂ + 2H₂O + 4e⁻ → 4OH⁻</div>
+<div class="eq"><b>Global balanceada</b><br>2Mg + O₂ + 2H₂O → 2Mg(OH)₂<br>4Al + 3O₂ + 6H₂O → 4Al(OH)₃</div>
+<p>Reductores: Mg y Al. Oxidante: O₂ disuelto.<br>E°(Mg/Cu) = 0,40 − (−2,37) = <b>2,77 V</b><br>E°(Al/Cu) = 0,40 − (−1,66) = <b>2,06 V</b><br>5 celdas en serie: 2,77 + 4(2,06) = <b>11,01 V</b> teórico. Como E &gt; 0, ΔG = −nFE &lt; 0: es espontánea.</p>
+<p style="color:var(--mut)">El voltaje medido será menor (resistencia interna, capa de óxido del Al, el Mg también reacciona con el agua). Si su docente usa Cu²⁺/Cu como cátodo: 2,71 V (Mg) y 2,00 V (Al).</p></details>
+<div id="panel">
+  <div class="row"><label for="lvl">Nivel de basura: <b id="lt">10%</b></label><span>Pila (teórico): <b id="volt">0.00 V</b></span><span id="st" class="pill">Drenaje libre</span></div>
+  <input id="lvl" type="range" min="0" max="100" value="10">
+  <div class="row" style="justify-content:flex-start"><button id="fill">Llenar poco a poco</button><button id="clean">Limpiar drenaje</button><button id="snd" aria-pressed="false">Sonido: apagado</button></div>
+</div>
+<div id="tags"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+const LIMIT=60;
+// Voltaje teórico por celda (cátodo O2/OH-: +0,40 V). 1 Mg + 4 Al, cada uno con su Cu
+const CELL_V=[2.77,2.06,2.06,2.06,2.06];
+const CELLS=CELL_V.length, V_TOTAL=CELL_V.reduce((a,b)=>a+b,0);
+const $=id=>document.getElementById(id);
+const cv=$('c');
+const renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x0b1618);
+scene.fog=new THREE.Fog(0x0b1618,22,48);
+const cam=new THREE.PerspectiveCamera(42,1,.1,100);
+let dist=17;
+scene.add(new THREE.HemisphereLight(0xcfe9ff,0x2a2018,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.9);sun.position.set(6,12,10);scene.add(sun);
+const root=new THREE.Group();scene.add(root);
+
+const M=(c,o={})=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.8,metalness:.05},o));
+const box=(w,h,d,mat,x,y,z,parent=root)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);parent.add(m);return m};
+
+// base
+box(17.5,.3,8.4,M(0x13292b),0,-4.45,0);
+// capas del suelo con hueco para la rejilla (x entre -3.6 y -2.4)
+const asph=M(0x3b4147), dirt=M(0x6b4a32), sidew=M(0x8d9298);
+[[-8,-3.6],[-2.4,8]].forEach(([a,b])=>{
+  const w=b-a,cx=(a+b)/2;
+  box(w,1.2,7,dirt,cx,-.7,0);
+  box(w,.4,7,asph,cx,.1,0);
+  box(w,.42,1.1,sidew,cx,.11,2.95);
+});
+// lineas de la calle
+for(let i=0;i<5;i++){const x=-7+i*3.4; if(Math.abs(x+3)>1.2) box(1.6,.02,.15,M(0xe8d36a),x,.32,.2);}
+// fondo y laterales del tunel
+box(16,2,.5,dirt,0,-2.3,-3.25);
+box(.5,2,7,dirt,-7.75,-2.3,0);box(.5,2,7,dirt,7.75,-2.3,0);
+box(16,1,7,dirt,0,-3.8,0);
+// vidrio frontal
+const glass=new THREE.Mesh(new THREE.BoxGeometry(16,2,.06),new THREE.MeshStandardMaterial({color:0x9ad6ff,transparent:true,opacity:.14,roughness:.1}));
+glass.position.set(0,-2.3,3.5);root.add(glass);
+// rejilla
+const barM=M(0x1b1e21);
+for(let i=0;i<5;i++) box(.1,.12,1.8,barM,-3.4+i*.2,.3,.2);
+// tuberia de agua en el fondo
+const pipe=new THREE.Mesh(new THREE.CylinderGeometry(.18,.18,15,16),M(0x4d7f92,{metalness:.2}));
+pipe.rotation.z=Math.PI/2;pipe.position.set(0,-3.15,-2.6);root.add(pipe);
+
+// basura
+const FLOOR=-3.3, HMAX=1.7;
+const cols=[0xb9915f,0x6e8f6a,0xa24d3f,0xc9c9c9,0x4a7fc1,0xd9c76a];
+const trash=[];
+for(let i=0;i<170;i++){
+  const t=Math.pow(Math.random(),.9);
+  const s=.22+Math.random()*.3;
+  const m=new THREE.Mesh(new THREE.BoxGeometry(s,s*(.5+Math.random()*.7),s*(.6+Math.random())),M(cols[i%cols.length]));
+  const spread=5.6*(1-.55*t);
+  m.position.set(-3+(Math.random()-.5)*spread,FLOOR+.15+t*HMAX,(Math.random()-.5)*4.4);
+  m.rotation.set(Math.random()*3,Math.random()*3,Math.random()*3);
+  m.userData.t=t;m.scale.setScalar(0);root.add(m);trash.push(m);
+}
+const limY=FLOOR+.15+(LIMIT/100)*HMAX;
+// sensor
+const sensor=new THREE.Group();sensor.position.set(-.2,limY,3.1);root.add(sensor);
+box(.4,.4,.4,M(0x2b2f33),0,0,0,sensor);
+const sLed=new THREE.Mesh(new THREE.SphereGeometry(.09,12,12),new THREE.MeshStandardMaterial({color:0x777777,emissive:0x000000}));sLed.position.set(0,0,.25);sensor.add(sLed);
+const beamM=new THREE.MeshBasicMaterial({color:0xffd23f,transparent:true,opacity:.55});
+const beam=new THREE.Mesh(new THREE.BoxGeometry(5.6,.03,.03),beamM);beam.position.set(-2.8,limY,2.9);root.add(beam);
+
+// pila de salmuera
+const cellX=[2.0,3.15,4.3,5.45,6.6], cz=.5;
+const mgM=M(0xe6ebee,{metalness:.5,roughness:.3}), alM=M(0x9aa4ad,{metalness:.6,roughness:.4}), cuM=M(0xc9783c,{metalness:.7,roughness:.35});
+const jarM=new THREE.MeshStandardMaterial({color:0xcfefff,transparent:true,opacity:.25,roughness:.1});
+const brM=new THREE.MeshStandardMaterial({color:0x7fd0e6,transparent:true,opacity:.7,roughness:.2});
+const ionSprites=[];
+cellX.forEach((x,ci)=>{
+  const j=new THREE.Mesh(new THREE.CylinderGeometry(.5,.46,1.2,24),jarM);j.position.set(x,.95,cz);root.add(j);
+  const w=new THREE.Mesh(new THREE.CylinderGeometry(.45,.42,.85,24),brM);w.position.set(x,.78,cz);root.add(w);
+  box(.08,1.1,.42,ci===0?mgM:alM,x-.2,1.1,cz);
+  box(.08,1.1,.42,cuM,x+.2,1.1,cz);
+  for(let k=0;k<5;k++){const b=new THREE.Mesh(new THREE.SphereGeometry(.04,8,8),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.7}));b.userData={x,ph:Math.random()*5};root.add(b);ionSprites.push(b);}
+});
+// cables
+const wireM=M(0x2f7de1,{emissive:0x0a2a5a});
+const tube=(pts,r=.035)=>{const c=new THREE.CatmullRomCurve3(pts.map(p=>new THREE.Vector3(...p)),false,'catmullrom',.2);const m=new THREE.Mesh(new THREE.TubeGeometry(c,40,r,6,false),wireM);root.add(m)};
+for(let i=0;i<cellX.length-1;i++) tube([[cellX[i]+.2,1.65,cz],[(cellX[i]+cellX[i+1])/2,2.1,cz],[cellX[i+1]-.2,1.65,cz]]);
+// jumpers Cu(i) -> Zn(i+1)
+
+
+const B=[[1.8,1.65,cz],[1.6,2.1,1.5],[1.0,.55,3.5],[-.2,.55,3.9],[-.2,limY,3.4]];
+const C=[[-.2,limY,3.4],[-.2,.55,3.9],[3,.55,3.9],[6.8,.55,2.4]];
+const A=[[6.8,1.65,cz],[6.9,2.1,.9],[6.9,.55,2.1]];
+tube(B);tube(C);tube(A);
+// camino de electrones (Zn -> sensor -> lampara -> Cu)
+const loopPts=[...B,...C.slice(1),...A.slice().reverse().slice(1)].map(p=>new THREE.Vector3(...p));
+const loop=new THREE.CurvePath();for(let i=0;i<loopPts.length-1;i++)loop.add(new THREE.LineCurve3(loopPts[i],loopPts[i+1]));
+const electrons=[];
+for(let i=0;i<22;i++){const e=new THREE.Mesh(new THREE.SphereGeometry(.07,8,8),new THREE.MeshBasicMaterial({color:0xffe45e}));e.userData.t=i/22;e.visible=false;root.add(e);electrons.push(e)}
+
+// poste de aviso
+const post=new THREE.Group();post.position.set(7,.3,2.1);root.add(post);
+box(.12,3.2,.12,M(0x2b3238),0,1.6,0,post);
+const lampM=new THREE.MeshStandardMaterial({color:0x553322,emissive:0x000000});
+const lamp=new THREE.Mesh(new THREE.SphereGeometry(.38,20,20),lampM);lamp.position.set(0,3.4,0);post.add(lamp);
+const plight=new THREE.PointLight(0xffb43a,0,14);plight.position.set(0,3.4,0);post.add(plight);
+// zumbador + ondas
+const buzz=box(.5,.3,.5,M(0x333a40),6.2,.46,2.6);
+const rings=[0,1,2].map(i=>{const r=new THREE.Mesh(new THREE.TorusGeometry(.4,.025,8,32),new THREE.MeshBasicMaterial({color:0xffb43a,transparent:true,opacity:0}));r.position.set(6.2,.75,2.6);r.rotation.x=Math.PI/2;r.userData.o=i/3;root.add(r);return r});
+
+// etiquetas
+const tagsDiv=$('tags');
+const tagDefs=[['Rejilla del drenaje',[-3,.5,.2]],['Basura acumulada',[-4.8,FLOOR+1.1,3]],['Sensor de nivel',[-.2,limY+.5,3.1]],['Mg (−)',[2.0,2.4,cz]],['4 Al (−)',[4.9,2.4,cz]],['Pila de salmuera: 5 celdas en serie, 5 Cu (+)',[4.3,3.1,cz]],['Poste de aviso',[7,3.9,2.1]]];
+const tags=tagDefs.map(([t,p])=>{const d=document.createElement('div');d.className='tag';d.textContent=t;tagsDiv.appendChild(d);return {d,v:new THREE.Vector3(...p)}});
+
+// estado
+let level=10, target=10, soundOn=false, audio=null, osc=null, timer=null, alarm=false;
+let rotY=-.35, rotX=.0, tY=-.35, tX=.0, idle=true;
+const lvl=$('lvl');
+lvl.addEventListener('input',()=>{target=+lvl.value;clearInterval(timer)});
+$('clean').onclick=()=>{clearInterval(timer);lvl.value=0;target=0};
+$('fill').onclick=()=>{clearInterval(timer);lvl.value=0;target=0;level=0;timer=setInterval(()=>{if(+lvl.value>=100){clearInterval(timer);return}lvl.value=+lvl.value+2;target=+lvl.value},110)};
+$('snd').onclick=e=>{soundOn=!soundOn;e.target.textContent='Sonido: '+(soundOn?'encendido':'apagado');e.target.setAttribute('aria-pressed',soundOn);if(soundOn&&!audio){try{audio=new (window.AudioContext||window.webkitAudioContext)()}catch(x){}}};
+function beep(on){
+  if(osc){try{osc.stop()}catch(e){}osc=null}
+  if(on&&soundOn&&audio){osc=audio.createOscillator();const g=audio.createGain();g.gain.value=.04;osc.type='square';osc.frequency.value=880;osc.connect(g);g.connect(audio.destination);osc.start()}
+}
+// interaccion
+let drag=false,lx=0,ly=0;
+cv.addEventListener('pointerdown',e=>{drag=true;idle=false;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'});
+cv.addEventListener('pointermove',e=>{if(!drag)return;tY+=(e.clientX-lx)*.006;tX+=(e.clientY-ly)*.004;tY=Math.max(-1.2,Math.min(1.2,tY));tX=Math.max(-.25,Math.min(.5,tX));lx=e.clientX;ly=e.clientY});
+cv.addEventListener('pointerup',()=>{drag=false;cv.style.cursor='grab'});
+cv.addEventListener('wheel',e=>{e.preventDefault();dist=Math.max(9,Math.min(26,dist+e.deltaY*.01))},{passive:false});
+let pinch=0;
+cv.addEventListener('touchmove',e=>{if(e.touches.length==2){const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(pinch)dist=Math.max(9,Math.min(26,dist-(d-pinch)*.04));pinch=d}},{passive:true});
+cv.addEventListener('touchend',()=>pinch=0);
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clock=new THREE.Clock();
+function frame(){
+  const dt=Math.min(clock.getDelta(),.05), t=clock.elapsedTime;
+  level+=(target-level)*Math.min(1,dt*5);
+  alarm=level>=LIMIT;
+  if(idle&&!reduce)tY=-.35+Math.sin(t*.3)*.3;
+  rotY+=(tY-rotY)*.08;rotX+=(tX-rotX)*.08;
+  root.rotation.y=rotY;root.rotation.x=rotX;
+  const fit=Math.max(1,1.15*innerHeight/innerWidth*1.6);
+  cam.position.set(0,5+dist*.12,dist*Math.min(1.6,fit)+3);cam.lookAt(0,-1,0);
+  trash.forEach(m=>{const s=Math.max(0,Math.min(1,(level/100-m.userData.t)*14));m.scale.setScalar(s)});
+  // sensor y lampara
+  sLed.material.color.set(alarm?0x2fe08a:0x777777);sLed.material.emissive.set(alarm?0x0a8040:0x000000);
+  beamM.opacity=alarm?.9:.35;
+  lampM.color.set(alarm?0xffd23f:0x553322);lampM.emissive.set(alarm?0xff9a1f:0x000000);lampM.emissiveIntensity=alarm?(.7+.3*Math.sin(t*10)):0;
+  plight.intensity=alarm?(1.5+Math.sin(t*10)*.6):0;
+  rings.forEach(r=>{if(alarm){const p=((t*.9)+r.userData.o)%1;r.scale.setScalar(1+p*3);r.material.opacity=.8*(1-p)}else r.material.opacity=0});
+  buzz.position.y=.46+(alarm?Math.sin(t*50)*.01:0);
+  electrons.forEach(e=>{e.visible=alarm;if(alarm){e.userData.t=(e.userData.t+dt*.22)%1;e.position.copy(loop.getPointAt(e.userData.t))}});
+  ionSprites.forEach(b=>{const p=b.userData;b.position.set(p.x+Math.sin(t+p.ph*3)*.25,.5+((t*.25+p.ph)%1)*.7,cz+Math.cos(t*.8+p.ph)*.2);b.material.opacity=alarm?.8:.35});
+  // UI
+  const st=$('st');st.textContent=alarm?'Limpieza necesaria':'Drenaje libre';st.className='pill'+(alarm?' bad':'');
+  $('lt').textContent=Math.round(level)+'%';
+  $('volt').textContent=(alarm?V_TOTAL:0).toFixed(2)+' V';
+  if(alarm!==frame.prev){beep(alarm);frame.prev=alarm}
+  renderer.render(scene,cam);
+  const w=innerWidth,h=innerHeight;
+  tags.forEach(o=>{const v=o.v.clone();root.localToWorld(v);v.project(cam);const vis=v.z<1&&innerWidth>560;o.d.style.display=vis?'block':'none';o.d.style.left=((v.x+1)/2*w)+'px';o.d.style.top=((1-v.y)/2*h)+'px'});
+  requestAnimationFrame(frame);
+}
+frame();
+})();
+</script>
+</body>
+</html>
